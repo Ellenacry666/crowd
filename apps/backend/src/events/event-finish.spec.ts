@@ -5,7 +5,7 @@ describe('EventsService.finishEndedEvents', () => {
   const make = () => {
     const calls: any[] = [];
     const prisma: any = { event: { updateMany: async (a: any) => { calls.push(a); return { count: 2 }; } } };
-    return { svc: new EventsService(prisma), calls };
+    return { svc: new EventsService(prisma, {} as any), calls };
   };
   const now = new Date('2026-11-04T12:00:00Z');
   afterEach(() => { delete process.env.EVENT_AUTO_FINISH_GRACE_MINUTES; });

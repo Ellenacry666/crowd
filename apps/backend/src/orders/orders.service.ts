@@ -18,6 +18,8 @@ import { OrderPhotosService } from '../photos/order-photos.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
+import { PlatformSettingsService } from '../platform/platform-settings.service';
+import { priceOrder } from './pricing';
 import { releaseReserved } from './stock.util';
 
 const ORDER_INCLUDE = {
@@ -47,6 +49,9 @@ export function toOrderResponse(o: OrderWithRelations) {
     orderNumber: o.orderNumber,
     status: o.status,
     totalAmount: o.totalAmount,
+    /** Rincian totalAmount: harga tiket (untuk penyelenggara) + biaya platform. */
+    ticketAmount: o.totalAmount - o.platformFeeAmount,
+    platformFeeAmount: o.platformFeeAmount,
     expiresAt: o.expiresAt,
     createdAt: o.createdAt,
     event,
@@ -56,6 +61,8 @@ export function toOrderResponse(o: OrderWithRelations) {
       quantity: i.quantity,
       unitPrice: i.unitPrice,
       subtotal: i.subtotal,
+      feePerTicket: i.feePerTicket,
+      feeSubtotal: i.feeSubtotal,
     })),
     lastPayment: payment
       ? { reference: payment.reference, status: payment.status, method: payment.method, createdAt: payment.createdAt }
@@ -73,6 +80,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly photos: OrderPhotosService,
+    private readonly platform: PlatformSettingsService,
   ) {}
 
   async create(user: AuthenticatedUser, dto: CreateOrderDto) {
@@ -91,6 +99,8 @@ export class OrdersService {
       });
     }
 
+    // Biaya platform dibaca dari server (tidak pernah dari klien) dan dicatat per item sebagai snapshot.
+    const feePerTicket = await this.platform.getFeePerTicket();
     const expiresAt = new Date(Date.now() + orderExpiryMinutes() * 60_000);
     const orderNumber = generateOrderNumber();
 
@@ -159,22 +169,21 @@ export class OrdersService {
           }
         }
 
-        const lines = dto.items.map((i) => {
-          const c = byId.get(i.ticketCategoryId)!;
-          return {
-            ticketCategoryId: c.id,
+        const { lines, platformFeeAmount, totalAmount } = priceOrder(
+          dto.items.map((i) => ({
+            ticketCategoryId: i.ticketCategoryId,
             quantity: i.quantity,
-            unitPrice: c.price,
-            subtotal: c.price * i.quantity,
-          };
-        });
-        const totalAmount = lines.reduce((sum, l) => sum + l.subtotal, 0);
+            unitPrice: byId.get(i.ticketCategoryId)!.price,
+          })),
+          feePerTicket,
+        );
 
         const order = await tx.order.create({
           data: {
             userId: user.id,
             orderNumber,
             totalAmount,
+            platformFeeAmount,
             status: OrderStatus.PENDING,
             expiresAt,
             items: { create: lines },
@@ -246,10 +255,15 @@ export class OrdersService {
     return toOrderResponse(order);
   }
 
-  async listAdmin(q: AdminOrdersQueryDto) {
+  async listAdmin(q: AdminOrdersQueryDto, scope: Prisma.EventWhereInput = {}) {
     const where: Prisma.OrderWhereInput = {};
     if (q.status) where.status = q.status;
-    if (q.eventId) where.items = { some: { ticketCategory: { eventId: q.eventId } } };
+    // scope kosong (admin) tidak mengubah query; penyelenggara hanya melihat order acaranya.
+    const category: Prisma.TicketCategoryWhereInput = {
+      ...(q.eventId ? { eventId: q.eventId } : {}),
+      ...(Object.keys(scope).length ? { event: scope } : {}),
+    };
+    if (Object.keys(category).length) where.items = { some: { ticketCategory: category } };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.order.count({ where }),
       this.prisma.order.findMany({

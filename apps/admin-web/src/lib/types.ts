@@ -1,4 +1,4 @@
-export type Role = 'ADMIN' | 'CUSTOMER' | 'GATE_STAFF';
+export type Role = 'ADMIN' | 'ORGANIZER' | 'CUSTOMER' | 'GATE_STAFF';
 export type EventStatus = 'DRAFT' | 'PUBLISHED' | 'CANCELLED' | 'FINISHED';
 export type CameraType = 'GATE' | 'CROWD';
 export type CameraStatus = 'ONLINE' | 'OFFLINE' | 'NEVER' | 'DISABLED';
@@ -41,6 +41,9 @@ export interface EventItem {
   status: EventStatus;
   minPrice: number | null;
   ticketCategories: TicketCategory[];
+  /** Hanya ada di respons admin/penyelenggara. null = acara milik admin. */
+  organizerId?: string | null;
+  organizer?: { id: string; name: string } | null;
 }
 
 export interface Paged<T> {
@@ -139,6 +142,20 @@ export interface StaffMember {
   isActive: boolean;
   eventIds: string[];
   createdAt?: string;
+  /** Penyelenggara pemilik akun petugas; null = dikelola admin. */
+  organizerId?: string | null;
+  organizer?: { id: string; name: string } | null;
+}
+
+export interface Organizer {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  isActive: boolean;
+  createdAt: string;
+  eventCount: number;
+  staffCount: number;
 }
 
 export type OrderStatus = 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'CANCELLED';
@@ -172,4 +189,26 @@ export interface OrderRow {
 export interface ReportSummary {
   orders: { total: number; byStatus: Partial<Record<OrderStatus, number>> };
   simulatedRevenue: number;
+}
+
+/** GET /admin/platform/profit: keuntungan platform (biaya platform dari order PAID) per acara. */
+export interface ProfitEvent {
+  eventId: string;
+  title: string;
+  status: EventStatus;
+  startAt: string;
+  organizer: { id: string; name: string } | null;
+  ticketsSold: number;
+  /** Harga tiket x jumlah: milik penyelenggara. */
+  organizerRevenue: number;
+  /** Biaya platform: keuntungan CrowdPulse. */
+  platformFee: number;
+  grossReceipts: number;
+}
+
+export interface ProfitDashboard {
+  generatedAt: string;
+  feePerTicket: number;
+  totals: { platformFee: number; organizerRevenue: number; grossReceipts: number; ticketsSold: number; eventCount: number; eventsWithSales: number };
+  events: ProfitEvent[];
 }

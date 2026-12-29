@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.crowdpulse.crowdpulse_gate"
+    namespace = "ac.id.harkatnegeri.crowdpulse"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

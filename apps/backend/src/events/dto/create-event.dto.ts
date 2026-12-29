@@ -4,6 +4,7 @@ import {
   IsEnum,
   IsOptional,
   IsString,
+  IsUUID,
   IsUrl,
   Matches,
   MaxLength,
@@ -59,4 +60,12 @@ export class CreateEventDto {
   @IsOptional()
   @IsEnum(EventStatus)
   status?: EventStatus;
+
+  /**
+   * Penyelenggara pemilik acara. Hanya ADMIN yang boleh mengisi/mengubahnya (penyelenggara selalu menjadi
+   * pemilik acara yang dibuatnya). `null` pada pembaruan = melepas kepemilikan.
+   */
+  @IsOptional()
+  @IsUUID()
+  organizerId?: string | null;
 }

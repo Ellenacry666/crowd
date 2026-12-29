@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { MANAGER_ROLES, OwnershipService } from '../common/ownership/ownership.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AdminTicketsQueryDto } from './dto/admin-tickets-query.dto';
 import { TicketsService } from './tickets.service';
@@ -28,13 +29,16 @@ export class TicketsController {
 
 @ApiTags('admin-tickets')
 @ApiBearerAuth()
-@Roles(Role.ADMIN)
+@Roles(...MANAGER_ROLES)
 @Controller('admin/tickets')
 export class AdminTicketsController {
-  constructor(private readonly tickets: TicketsService) {}
+  constructor(
+    private readonly tickets: TicketsService,
+    private readonly ownership: OwnershipService,
+  ) {}
 
   @Get()
-  list(@Query() query: AdminTicketsQueryDto) {
-    return this.tickets.listAdmin(query);
+  list(@Query() query: AdminTicketsQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.tickets.listAdmin(query, this.ownership.eventScope(user));
   }
 }

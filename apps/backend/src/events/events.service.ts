@@ -1,12 +1,15 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { EventStatus, Prisma } from '@prisma/client';
+import { EventStatus, Prisma, Role } from '@prisma/client';
 import { isUUID } from 'class-validator';
 import { randomBytes } from 'crypto';
+import { OwnershipService } from '../common/ownership/ownership.service';
+import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { pageMeta, paginate } from '../common/utils/pagination';
 import { isUniqueViolation } from '../common/utils/prisma-errors';
 import { slugify } from '../common/utils/slug';
@@ -15,7 +18,12 @@ import { CreateEventDto } from './dto/create-event.dto';
 import { AdminListEventsQueryDto, ListEventsQueryDto } from './dto/list-events-query.dto';
 import { UpdateEventDto } from './dto/update-event.dto';
 
-type EventWithCategories = Prisma.EventGetPayload<{ include: { ticketCategories: true } }>;
+type EventWithCategories = Prisma.EventGetPayload<{ include: { ticketCategories: true } }> & {
+  organizer?: { id: string; name: string } | null;
+};
+
+/** Relasi yang dimuat untuk respons admin (penyelenggara hanya tampil di respons admin, tidak di publik). */
+const ADMIN_INCLUDE = { ticketCategories: true, organizer: { select: { id: true, name: true } } } as const;
 
 export function toEventResponse(e: EventWithCategories, admin = false) {
   const categories = [...e.ticketCategories]
@@ -41,12 +49,16 @@ export function toEventResponse(e: EventWithCategories, admin = false) {
     status: e.status,
     minPrice: categories.length ? Math.min(...categories.map((c) => c.price)) : null,
     ticketCategories: categories,
+    ...(admin ? { organizerId: e.organizerId, organizer: e.organizer ?? null } : {}),
   };
 }
 
 @Injectable()
 export class EventsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ownership: OwnershipService,
+  ) {}
 
   // ---------- Publik ----------
   async listPublic(q: ListEventsQueryDto) {
@@ -93,15 +105,15 @@ export class EventsService {
   }
 
   // ---------- Admin ----------
-  async listAdmin(q: AdminListEventsQueryDto) {
-    const where: Prisma.EventWhereInput = {};
+  async listAdmin(q: AdminListEventsQueryDto, user: AuthenticatedUser) {
+    const where: Prisma.EventWhereInput = { ...this.ownership.eventScope(user) };
     if (q.status) where.status = q.status;
     if (q.search) where.title = { contains: q.search, mode: 'insensitive' };
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.event.count({ where }),
       this.prisma.event.findMany({
         where,
-        include: { ticketCategories: true },
+        include: ADMIN_INCLUDE,
         orderBy: { createdAt: 'desc' },
         ...paginate(q),
       }),
@@ -109,17 +121,19 @@ export class EventsService {
     return { items: rows.map((e) => toEventResponse(e, true)), meta: pageMeta(q, total) };
   }
 
-  async findAdmin(id: string) {
-    const event = await this.prisma.event.findUnique({
-      where: { id },
-      include: { ticketCategories: true },
+  async findAdmin(id: string, user: AuthenticatedUser) {
+    const event = await this.prisma.event.findFirst({
+      where: { id, ...this.ownership.eventScope(user) },
+      include: ADMIN_INCLUDE,
     });
     if (!event) throw this.notFound();
     return toEventResponse(event, true);
   }
 
-  async create(dto: CreateEventDto) {
+  async create(dto: CreateEventDto, user: AuthenticatedUser) {
     this.assertTimeRange(dto.startAt, dto.endAt);
+    const organizerId =
+      user.role === Role.ORGANIZER ? user.id : await this.resolveOrganizer(dto.organizerId);
     const explicitSlug = Boolean(dto.slug);
     const baseSlug = dto.slug ?? slugify(dto.title);
     let slug = baseSlug;
@@ -137,8 +151,9 @@ export class EventsService {
             endAt: dto.endAt,
             posterUrl: dto.posterUrl ?? null,
             status: dto.status ?? EventStatus.DRAFT,
+            organizerId,
           },
-          include: { ticketCategories: true },
+          include: ADMIN_INCLUDE,
         });
         return toEventResponse(created, true);
       } catch (error) {
@@ -152,16 +167,20 @@ export class EventsService {
     throw new ConflictException({ message: 'Gagal membuat slug unik', code: 'SLUG_TAKEN' });
   }
 
-  async update(id: string, dto: UpdateEventDto) {
-    const existing = await this.prisma.event.findUnique({ where: { id } });
+  async update(id: string, dto: UpdateEventDto, user: AuthenticatedUser) {
+    const existing = await this.prisma.event.findFirst({ where: { id, ...this.ownership.eventScope(user) } });
     if (!existing) throw this.notFound();
+    if (user.role !== Role.ADMIN && dto.organizerId !== undefined) {
+      throw new ForbiddenException({ message: 'Hanya admin yang dapat mengubah penyelenggara acara', code: 'FORBIDDEN' });
+    }
+    if (dto.organizerId) await this.resolveOrganizer(dto.organizerId);
     this.assertTimeRange(dto.startAt ?? existing.startAt, dto.endAt ?? existing.endAt);
 
     try {
       const updated = await this.prisma.event.update({
         where: { id },
         data: { ...dto },
-        include: { ticketCategories: true },
+        include: ADMIN_INCLUDE,
       });
       return toEventResponse(updated, true);
     } catch (error) {
@@ -187,8 +206,11 @@ export class EventsService {
     return res.count;
   }
 
-  async remove(id: string) {
-    const event = await this.prisma.event.findUnique({ where: { id }, select: { id: true } });
+  async remove(id: string, user: AuthenticatedUser) {
+    const event = await this.prisma.event.findFirst({
+      where: { id, ...this.ownership.eventScope(user) },
+      select: { id: true },
+    });
     if (!event) throw this.notFound();
 
     const orderItems = await this.prisma.orderItem.count({
@@ -209,6 +231,19 @@ export class EventsService {
       this.prisma.event.delete({ where: { id } }),
     ]);
     return { deleted: true };
+  }
+
+  /** Memastikan organizerId menunjuk akun ORGANIZER yang ada. Mengembalikan null bila tidak diisi. */
+  private async resolveOrganizer(organizerId: string | null | undefined): Promise<string | null> {
+    if (!organizerId) return null;
+    const organizer = await this.prisma.user.findFirst({
+      where: { id: organizerId, role: Role.ORGANIZER },
+      select: { id: true },
+    });
+    if (!organizer) {
+      throw new BadRequestException({ message: 'Penyelenggara tidak ditemukan', code: 'INVALID_ORGANIZER' });
+    }
+    return organizer.id;
   }
 
   private assertTimeRange(startAt: Date, endAt: Date) {

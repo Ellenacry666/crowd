@@ -22,6 +22,7 @@ export default function SalesPage() {
   const [eventId, setEventId] = useState('');
   const [modal, setModal] = useState<{ row?: SalesRow } | null>(null);
   const events = useFetch<Paged<EventItem>>('/admin/events?limit=100');
+  const fee = useFetch<{ feePerTicket: number }>('/admin/platform/fee');
   const sales = useFetch<SalesRow[]>(`/admin/reports/sales${eventId ? `?eventId=${eventId}` : ''}`);
 
   const rows = useMemo(
@@ -78,6 +79,13 @@ export default function SalesPage() {
         <GradCard tone="blue" icon="ticket" label="Tiket Terjual" value={num(t.sold)} foot={`${t.pct}% dari kuota ${num(t.quota)}`} />
         <GradCard tone="teal" icon="check" label="Tiket Tersedia" value={num(t.available)} foot={`${num(t.reserved)} tertahan order menunggu`} />
       </div>
+
+      {fee.data && fee.data.feePerTicket > 0 && (
+        <Alert tone="info">
+          Biaya platform {rupiah(fee.data.feePerTicket)} per tiket ditambahkan ke harga tiket saat pembeli membayar. Biaya ini tidak mengurangi pendapatan Anda:
+          tiket {rupiah(120_000)} dibayar pembeli {rupiah(120_000 + fee.data.feePerTicket)}, dan Anda menerima {rupiah(120_000)}.
+        </Alert>
+      )}
 
       <Card icon="ticket" title="Penjualan per kategori"
         action={

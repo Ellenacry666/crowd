@@ -65,9 +65,10 @@ export class TicketsService {
     return this.toResponse(ticket, true);
   }
 
-  async listAdmin(q: AdminTicketsQueryDto) {
+  async listAdmin(q: AdminTicketsQueryDto, scope: Prisma.EventWhereInput = {}) {
     const where: Prisma.TicketWhereInput = {};
     if (q.eventId) where.eventId = q.eventId;
+    if (Object.keys(scope).length) where.event = scope; // penyelenggara: hanya tiket acaranya
     if (q.status) where.status = q.status;
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.ticket.count({ where }),

@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { MANAGER_ROLES, OwnershipService } from '../common/ownership/ownership.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -43,13 +44,16 @@ export class OrdersController {
 
 @ApiTags('admin-orders')
 @ApiBearerAuth()
-@Roles(Role.ADMIN)
+@Roles(...MANAGER_ROLES)
 @Controller('admin/orders')
 export class AdminOrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly ownership: OwnershipService,
+  ) {}
 
   @Get()
-  list(@Query() query: AdminOrdersQueryDto) {
-    return this.orders.listAdmin(query);
+  list(@Query() query: AdminOrdersQueryDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.orders.listAdmin(query, this.ownership.eventScope(user));
   }
 }

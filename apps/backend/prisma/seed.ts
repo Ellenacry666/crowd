@@ -119,7 +119,11 @@ async function seedLiveConcert() {
   const now = Date.now();
   const at = (offsetMin: number) => new Date(now + offsetMin * MIN);
 
+  // Penyelenggara demo: pemilik acara live demo, dengan satu petugas gerbang miliknya sendiri.
+  const organizer = await upsertUser('Penyelenggara Demo', 'organizer@crowdpulse.test', 'Organizer123!', Role.ORGANIZER);
+
   const eventData = {
+    organizerId: organizer.id,
     title: 'Konser Live Demo',
     category: 'Music',
     description: 'Konser yang sedang berlangsung untuk mendemokan dashboard crowd monitoring. (Data demo)',
@@ -184,6 +188,23 @@ async function seedLiveConcert() {
   }
   await prisma.crowdSnapshot.createMany({ data: [...crowdRows, ...gateRows] });
   await prisma.camera.updateMany({ where: { eventId: event.id }, data: { lastSeenAt: new Date() } });
+
+  const orgStaff = await prisma.user.upsert({
+    where: { email: 'staff.org@crowdpulse.test' },
+    update: { organizerId: organizer.id, isActive: true },
+    create: {
+      name: 'Petugas Penyelenggara',
+      email: 'staff.org@crowdpulse.test',
+      passwordHash: await argon2.hash('Staff123!'),
+      role: Role.GATE_STAFF,
+      organizerId: organizer.id,
+    },
+  });
+  await prisma.staffAssignment.upsert({
+    where: { staffId_eventId: { staffId: orgStaff.id, eventId: event.id } },
+    update: {},
+    create: { staffId: orgStaff.id, eventId: event.id },
+  });
 
   // Sama seperti event PUBLISHED lain di seed: petugas demo ditugaskan agar acara terlihat di APK petugas.
   const staff = await prisma.user.findUnique({ where: { email: 'staff@crowdpulse.test' } });

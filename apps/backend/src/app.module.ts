@@ -4,6 +4,9 @@ import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { CheckInModule } from './checkin/checkin.module';
+import { OwnershipModule } from './common/ownership/ownership.module';
+import { OrganizersModule } from './organizers/organizers.module';
+import { PlatformModule } from './platform/platform.module';
 import { CrowdModule } from './crowd/crowd.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -48,6 +51,9 @@ import { UsersModule } from './users/users.module';
     ReportsModule,
     LineupsModule,
     CrowdModule,
+    OwnershipModule,
+    OrganizersModule,
+    PlatformModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

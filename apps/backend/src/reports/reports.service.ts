@@ -2,6 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, Prisma, TicketStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
+/** True bila scope membatasi acara (penyelenggara). Admin memakai scope kosong, sehingga query-nya tidak berubah. */
+const isScoped = (scope: Prisma.EventWhereInput) => Object.keys(scope).length > 0;
+
 function countMap(rows: Array<Record<string, any>>, key: 'status' | 'result') {
   const map: Record<string, number> = {};
   for (const r of rows) map[String(r[key])] = r._count._all;
@@ -38,12 +41,23 @@ export function buildCheckInStats(byStatus: Partial<Record<TicketStatus, number>
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async summary() {
+  async summary(scope: Prisma.EventWhereInput = {}) {
+    const orderScope: Prisma.OrderWhereInput = isScoped(scope)
+      ? { items: { some: { ticketCategory: { event: scope } } } }
+      : {};
     const [events, orders, revenue, tickets] = await Promise.all([
-      this.prisma.event.groupBy({ by: ['status'], _count: { _all: true } }),
-      this.prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
-      this.prisma.order.aggregate({ where: { status: OrderStatus.PAID }, _sum: { totalAmount: true } }),
-      this.prisma.ticket.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.event.groupBy({ by: ['status'], where: scope, _count: { _all: true } }),
+      this.prisma.order.groupBy({ by: ['status'], where: orderScope, _count: { _all: true } }),
+      // Pendapatan tiket (milik penyelenggara) dihitung dari subtotal item; biaya platform tidak ikut.
+      this.prisma.orderItem.aggregate({
+        where: { order: { status: OrderStatus.PAID }, ...(isScoped(scope) ? { ticketCategory: { event: scope } } : {}) },
+        _sum: { subtotal: true },
+      }),
+      this.prisma.ticket.groupBy({
+        by: ['status'],
+        where: isScoped(scope) ? { event: scope } : {},
+        _count: { _all: true },
+      }),
     ]);
     const sum = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);
     const eventsByStatus = countMap(events, 'status');
@@ -54,13 +68,17 @@ export class ReportsService {
       orders: { total: sum(ordersByStatus), byStatus: ordersByStatus },
       tickets: { issued: sum(ticketsByStatus), byStatus: ticketsByStatus },
       // Nilai simulasi, bukan uang sungguhan.
-      simulatedRevenue: revenue._sum.totalAmount ?? 0,
+      simulatedRevenue: revenue._sum.subtotal ?? 0,
     };
   }
 
-  async sales(eventId?: string) {
+  async sales(eventId?: string, scope: Prisma.EventWhereInput = {}) {
+    const categoryWhere: Prisma.TicketCategoryWhereInput = {
+      ...(eventId ? { eventId } : {}),
+      ...(isScoped(scope) ? { event: scope } : {}),
+    };
     const categories = await this.prisma.ticketCategory.findMany({
-      where: eventId ? { eventId } : {},
+      where: categoryWhere,
       include: { event: { select: { title: true } } },
       orderBy: [{ eventId: 'asc' }, { createdAt: 'asc' }],
     });
@@ -68,7 +86,7 @@ export class ReportsService {
       by: ['ticketCategoryId'],
       where: {
         order: { status: OrderStatus.PAID },
-        ...(eventId ? { ticketCategory: { eventId } } : {}),
+        ...(Object.keys(categoryWhere).length ? { ticketCategory: categoryWhere } : {}),
       },
       _sum: { quantity: true, subtotal: true },
     });
@@ -111,9 +129,10 @@ export class ReportsService {
     };
   }
 
-  async checkins(eventId?: string) {
-    const ticketWhere: Prisma.TicketWhereInput = eventId ? { eventId } : {};
-    const logWhere: Prisma.CheckInLogWhereInput = eventId ? { eventId } : {};
+  async checkins(eventId?: string, scope: Prisma.EventWhereInput = {}) {
+    const eventFilter = isScoped(scope) ? { event: scope } : {};
+    const ticketWhere: Prisma.TicketWhereInput = { ...(eventId ? { eventId } : {}), ...eventFilter };
+    const logWhere: Prisma.CheckInLogWhereInput = { ...(eventId ? { eventId } : {}), ...eventFilter };
     const [issued, used, byResult, recent] = await Promise.all([
       this.prisma.ticket.count({ where: ticketWhere }),
       this.prisma.ticket.count({ where: { ...ticketWhere, status: TicketStatus.USED } }),

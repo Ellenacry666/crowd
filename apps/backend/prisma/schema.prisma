@@ -11,6 +11,7 @@ enum Role {
   ADMIN
   CUSTOMER
   GATE_STAFF
+  ORGANIZER
 }
 
 enum EventStatus {
@@ -72,7 +73,15 @@ model User {
   checkInLogs      CheckInLog[]
   staffAssignments StaffAssignment[]
 
+  /// Hanya untuk GATE_STAFF: penyelenggara pemilik akun petugas ini. NULL = dikelola admin (data lama).
+  organizerId String? @db.Uuid
+  organizer   User?   @relation("OrganizerStaff", fields: [organizerId], references: [id], onDelete: SetNull)
+  ownedStaff  User[]  @relation("OrganizerStaff")
+  /// Untuk ORGANIZER: acara yang diselenggarakan.
+  organizedEvents Event[] @relation("EventOrganizer")
+
   @@index([role])
+  @@index([organizerId])
   @@map("users")
 }
 
@@ -95,11 +104,16 @@ model Event {
   checkInLogs      CheckInLog[]
   staffAssignments StaffAssignment[]
   cameras          Camera[]
+
+  /// Penyelenggara pemilik acara. NULL = acara milik admin (data lama), hanya terlihat oleh admin.
+  organizerId String? @db.Uuid
+  organizer   User?   @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
   crowdSnapshots   CrowdSnapshot[]
   lineups          Lineup[]
 
   @@index([status, startAt])
   @@index([category])
+  @@index([organizerId])
   @@map("events")
 }
 
@@ -126,7 +140,10 @@ model Order {
   id          String      @id @default(uuid()) @db.Uuid
   userId      String      @db.Uuid
   orderNumber String      @unique
+  /// Total yang dibayar pembeli = jumlah harga tiket + biaya platform.
   totalAmount Int
+  /// Bagian totalAmount yang menjadi biaya platform (keuntungan CrowdPulse). Order lama = 0.
+  platformFeeAmount Int   @default(0)
   status      OrderStatus @default(PENDING)
   expiresAt   DateTime
   createdAt   DateTime    @default(now())
@@ -148,7 +165,11 @@ model OrderItem {
   ticketCategoryId String @db.Uuid
   quantity         Int
   unitPrice        Int
+  /// Harga tiket x jumlah = pendapatan penyelenggara (tanpa biaya platform).
   subtotal         Int
+  /// Biaya platform per tiket saat dibeli (snapshot, tidak berubah walau tarif diubah kemudian).
+  feePerTicket     Int @default(0)
+  feeSubtotal      Int @default(0)
 
   order          Order          @relation(fields: [orderId], references: [id])
   ticketCategory TicketCategory @relation(fields: [ticketCategoryId], references: [id])
@@ -314,4 +335,13 @@ model Lineup {
 
   @@index([eventId, startAt])
   @@map("lineups")
+}
+
+/// Pengaturan platform berbentuk key/value. Saat ini: platformFeePerTicket (biaya platform per tiket, Rupiah).
+model PlatformSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("platform_settings")
 }

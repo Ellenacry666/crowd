@@ -81,7 +81,8 @@ describe('Penugasan petugas & statistik check-in (e2e)', () => {
       const { tickets } = await purchaseTickets(app, customer, categories[0].id, 1);
 
       const res = await scan(app, staffB, event.id, tickets[0].qrPayload);
-      expect(res.body).toMatchObject({ success: false, result: 'NOT_AUTHORIZED' });
+      expect(res.status).toBe(403); // NOT_AUTHORIZED dikembalikan sebagai error 403, bukan {success:false}
+      expect(res.body.code).toBe('NOT_AUTHORIZED');
       const t = await prisma.ticket.findUniqueOrThrow({ where: { id: tickets[0].id } });
       expect(t.status).toBe('ACTIVE');
     });

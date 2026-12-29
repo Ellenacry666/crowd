@@ -1,11 +1,11 @@
-import { FormEvent, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { AccountFormModal } from '../components/AccountFormModal';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/toast';
-import { Alert, Card, Empty, Field, Modal, Spinner } from '../components/ui';
+import { Alert, Card, Empty, Spinner } from '../components/ui';
 import { api, errMsg } from '../lib/api';
 import { dateTime } from '../lib/format';
-import { generatePassword, passwordError } from '../lib/password';
 import { useFetch } from '../lib/useFetch';
 import type { StaffMember } from '../lib/types';
 
@@ -63,68 +63,14 @@ export default function StaffAccountsPage() {
           </div>
         )}
       </Card>
-      {form && <StaffFormModal staff={form.staff} onClose={() => setForm(null)} onSaved={reload} />}
+      {form && (
+        <AccountFormModal basePath="/admin/staff" account={form.staff} onClose={() => setForm(null)} onSaved={reload}
+          labels={{
+            addTitle: 'Tambah petugas gerbang',
+            editTitle: (n) => `Ubah petugas — ${n}`,
+            createdToast: (n) => `Akun petugas ${n} dibuat. Berikan email dan password kepada petugas.`,
+          }} />
+      )}
     </>
-  );
-}
-
-function StaffFormModal({ staff, onClose, onSaved }: { staff?: StaffMember; onClose: () => void; onSaved: () => void }) {
-  const toast = useToast();
-  const editing = Boolean(staff);
-  const [name, setName] = useState(staff?.name ?? '');
-  const [email, setEmail] = useState(staff?.email ?? '');
-  const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError('');
-    if (name.trim().length < 2) return setError('Nama minimal 2 karakter.');
-    // Saat membuat, password wajib; saat mengubah, kosong berarti password tidak diganti.
-    const pwErr = !editing || password ? passwordError(password) : null;
-    if (pwErr) return setError(pwErr);
-    setBusy(true);
-    try {
-      if (staff) {
-        await api(`/admin/staff/${staff.id}`, { method: 'PATCH', body: { name: name.trim(), ...(password ? { password } : {}) } });
-        toast.success(`Akun ${name.trim()} diperbarui${password ? ' (password diganti)' : ''}.`);
-      } else {
-        await api('/admin/staff', { method: 'POST', body: { name: name.trim(), email: email.trim(), password } });
-        toast.success(`Akun petugas ${name.trim()} dibuat. Berikan email dan password kepada petugas.`);
-      }
-      onSaved();
-      onClose();
-    } catch (err) {
-      const m = errMsg(err);
-      setError(m);
-      toast.error(`Gagal menyimpan: ${m}`);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal title={editing ? `Ubah petugas — ${staff!.name}` : 'Tambah petugas gerbang'} onClose={onClose}>
-      {error && <Alert>{error}</Alert>}
-      <form onSubmit={submit}>
-        <Field label="Nama lengkap"><input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required autoFocus /></Field>
-        <Field label="Email" hint={editing ? 'Email tidak dapat diubah.' : 'Dipakai petugas untuk masuk di aplikasi.'}>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={255} disabled={editing} required autoComplete="off" />
-        </Field>
-        <Field label={editing ? 'Password baru (opsional)' : 'Password'} hint="Minimal 8 karakter, mengandung huruf dan angka.">
-          <div className="keybox">
-            <input type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} maxLength={128}
-              autoComplete="new-password" required={!editing} aria-label="Password" />
-            <button type="button" className="btn secondary" onClick={() => setShow((v) => !v)}>{show ? 'Sembunyikan' : 'Tampilkan'}</button>
-            <button type="button" className="btn secondary" onClick={() => { setPassword(generatePassword()); setShow(true); }}>Acak</button>
-          </div>
-        </Field>
-        <div className="row">
-          <button className="btn" disabled={busy}>{busy ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Buat akun'}</button>
-          <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
-        </div>
-      </form>
-    </Modal>
   );
 }

@@ -48,3 +48,21 @@ Payload ingest: kamera CROWD → `{"peopleCount": 842}`; kamera GATE → `{"inCo
 - **Penjualan Tiket** (`/sales`): `GET /admin/reports/sales`, `GET /admin/reports/summary`, `GET /admin/orders`,
   `POST /admin/events/:id/ticket-categories`, `PATCH/DELETE /admin/ticket-categories/:id`. Pendapatan berasal dari pembayaran simulasi.
 - Tidak ada perubahan backend untuk kedua halaman ini.
+
+## Peran baru: Penyelenggara (ORGANIZER)
+- **Migration baru** `20260501000000_organizer_role`: enum `Role` + `ORGANIZER`, kolom `events.organizerId` dan `users.organizerId` (nullable, data lama tetap valid = milik admin).
+  Setelah menyalin: `npx prisma migrate deploy` lalu `npx prisma generate`, kemudian restart backend.
+- Admin membuat akun penyelenggara (`POST /admin/organizers`, `GET /admin/organizers`, `PATCH /admin/organizers/:id`) dan menetapkan pemilik acara (`organizerId` pada `POST/PATCH /admin/events`).
+- Penyelenggara memakai endpoint `/admin/*` yang sama dengan admin, tetapi hanya untuk acara miliknya: acara, kategori tiket, kamera, lineup, dashboard crowd,
+  statistik check-in, laporan penjualan, order, tiket, akun petugas miliknya, dan penugasan petugas. Data milik pihak lain dijawab 404.
+- Seed demo: `organizer@crowdpulse.test` / `Organizer123!` (pemilik "Konser Live Demo") dan `staff.org@crowdpulse.test` / `Staff123!` (petugas miliknya).
+
+## Pembagian tugas dan biaya platform
+- **Admin** (web admin): hanya *Keuntungan Platform* (`/profit`) dan *Penyelenggara* (`/organizers`). Monitoring crowd, akun petugas, dan penugasan petugas
+  tidak lagi ada di menu admin; semuanya dikelola **penyelenggara** untuk acaranya sendiri.
+- **Biaya platform**: flat per tiket, ditambahkan DI ATAS harga tiket (harga 120 + biaya 5 = pembeli membayar 125; penyelenggara menerima 120; platform 5).
+  Biaya dicatat per item order saat pembelian (snapshot), sehingga mengubah tarif hanya berlaku untuk pembelian berikutnya.
+  Tarif awal 5000 (env `PLATFORM_FEE_PER_TICKET`), diubah admin di halaman Keuntungan Platform.
+- Migration baru `20260601000000_platform_fee`: `orders.platformFeeAmount`, `order_items.feePerTicket/feeSubtotal`, tabel `platform_settings`. Order lama = biaya 0.
+- Endpoint: `GET /admin/platform/profit` (ADMIN), `PATCH /admin/platform/fee` (ADMIN), `GET /admin/platform/fee` (ADMIN, ORGANIZER).
+  Respons order kini memuat `ticketAmount` dan `platformFeeAmount`. Laporan penjualan penyelenggara tetap hanya harga tiket.

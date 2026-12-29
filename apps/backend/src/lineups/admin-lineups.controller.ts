@@ -1,35 +1,52 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { MANAGER_ROLES, OwnershipService } from '../common/ownership/ownership.service';
+import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { CreateLineupDto, UpdateLineupDto } from './dto/lineup.dto';
 import { LineupsService } from './lineups.service';
 
 @ApiTags('admin-lineups')
 @ApiBearerAuth()
-@Roles(Role.ADMIN)
+@Roles(...MANAGER_ROLES)
 @Controller('admin')
 export class AdminLineupsController {
-  constructor(private readonly lineups: LineupsService) {}
+  constructor(
+    private readonly lineups: LineupsService,
+    private readonly ownership: OwnershipService,
+  ) {}
 
   @Get('events/:eventId/lineups')
-  list(@Param('eventId', ParseUUIDPipe) eventId: string) {
+  async list(@Param('eventId', ParseUUIDPipe) eventId: string, @CurrentUser() user: AuthenticatedUser) {
+    await this.ownership.assertEvent(user, eventId);
     return this.lineups.list(eventId);
   }
 
   @Post('events/:eventId/lineups')
-  create(@Param('eventId', ParseUUIDPipe) eventId: string, @Body() dto: CreateLineupDto) {
+  async create(
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Body() dto: CreateLineupDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.ownership.assertEvent(user, eventId);
     return this.lineups.create(eventId, dto);
   }
 
   @Patch('lineups/:id')
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateLineupDto) {
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateLineupDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.ownership.assertLineup(user, id);
     return this.lineups.update(id, dto);
   }
 
   @Delete('lineups/:id')
   @HttpCode(200)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    await this.ownership.assertLineup(user, id);
     return this.lineups.remove(id);
   }
 }
